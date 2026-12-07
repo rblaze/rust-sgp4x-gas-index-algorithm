@@ -1,24 +1,40 @@
 version: 2
 updates:
-  # Keep Cargo dependencies updated
+  # 1. Cargo dependencies (libm, serde, defmt, dev-dependencies)
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    # Library best practice: widen Cargo.toml version ranges when new major/minor
+    # versions release, rather than forcing unnecessary minimum bumps on downstream users
+    versioning-strategy: widen
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+      - "rust"
     groups:
       rust-minor-patch:
         update-types:
           - "minor"
           - "patch"
 
-  # Keep the Rust compiler toolchain updated
-  - package-ecosystem: "rust-toolchain"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-
-  # Keep CI workflows updated
+  # 2. GitHub Actions CI workflows (you have .github/workflows in this repo)
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore(ci)"
+    labels:
+      - "dependencies"
+      - "ci"
+    groups:
+      actions-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
