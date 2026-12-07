@@ -10,7 +10,7 @@
 //!   available with zero dependencies. Uses pure 32-bit integer Q16.16
 //!   fixed-point arithmetic with no floating-point or hardware-divide
 //!   instructions, targeting Cortex-M0 and other FPU-less microcontrollers.
-//! - `f32` ([`FloatVocAlgorithm`], [`FloatNoxAlgorithm`]): Available when
+//! - `f32` (`FloatVocAlgorithm`, `FloatNoxAlgorithm`): Available when
 //!   either the `std` (enabled by default) or `libm` feature is active, using
 //!   native hardware floating-point instructions on hosted systems and FPU
 //!   microcontrollers.
@@ -44,6 +44,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(feature = "std")]
 extern crate std;
@@ -71,8 +72,10 @@ pub type FixedNoxAlgorithm = NoxAlgorithm<Fix16>;
 
 /// Convenience alias for an `f32` floating-point VOC algorithm (hosted / FPU).
 #[cfg(any(feature = "std", feature = "libm"))]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "libm"))))]
 pub type FloatVocAlgorithm = VocAlgorithm<f32>;
 
 /// Convenience alias for an `f32` floating-point NOx algorithm (hosted / FPU).
 #[cfg(any(feature = "std", feature = "libm"))]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "libm"))))]
 pub type FloatNoxAlgorithm = NoxAlgorithm<f32>;

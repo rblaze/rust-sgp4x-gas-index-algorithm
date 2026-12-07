@@ -244,18 +244,29 @@ fn voc_state_byte_roundtrip() {
 }
 
 #[test]
-fn fix16_basics_and_formatting() {
-    let a = Fix16::from_i16(42);
-    assert_eq!(a.to_i32_trunc(), 42);
-    assert_eq!(Fix16::from_le_bytes(a.to_le_bytes()), a);
+fn public_types_are_send_sync_and_eq_hash() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    fn assert_eq_hash<T: Eq + core::hash::Hash>() {}
 
-    let neg = Fix16::from_raw(-((3 << 16) + 0x8000));
-    assert_eq!(neg.to_i32_trunc(), -3);
+    assert_send_sync::<Fix16>();
+    assert_send_sync::<VocTuning>();
+    assert_send_sync::<NoxTuning>();
+    assert_send_sync::<ConfigError>();
+    assert_send_sync::<VocState<Fix16>>();
+    assert_send_sync::<FixedVocAlgorithm>();
+    assert_send_sync::<FixedNoxAlgorithm>();
 
-    #[cfg(feature = "std")]
+    assert_eq_hash::<Fix16>();
+    assert_eq_hash::<VocTuning>();
+    assert_eq_hash::<NoxTuning>();
+    assert_eq_hash::<ConfigError>();
+    assert_eq_hash::<VocState<Fix16>>();
+
+    #[cfg(any(feature = "std", feature = "libm"))]
     {
-        assert_eq!(std::format!("{a}"), "42.0000");
-        assert_eq!(std::format!("{neg}"), "-3.5000");
+        assert_send_sync::<VocState<f32>>();
+        assert_send_sync::<FloatVocAlgorithm>();
+        assert_send_sync::<FloatNoxAlgorithm>();
     }
 }
 

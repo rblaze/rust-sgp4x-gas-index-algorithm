@@ -135,6 +135,10 @@ impl Default for VocTuning {
 
 impl VocTuning {
     /// Validates that every tuning parameter lies within Sensirion's documented bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] if any field falls outside its documented range.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if !INDEX_OFFSET_RANGE.contains(&self.index_offset) {
             return Err(ConfigError::IndexOffsetOutOfRange(self.index_offset));
@@ -211,6 +215,10 @@ impl Default for NoxTuning {
 
 impl NoxTuning {
     /// Validates that every tuning parameter lies within Sensirion's documented bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] if any field falls outside its documented range.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if !INDEX_OFFSET_RANGE.contains(&self.index_offset) {
             return Err(ConfigError::IndexOffsetOutOfRange(self.index_offset));

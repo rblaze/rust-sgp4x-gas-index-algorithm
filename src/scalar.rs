@@ -1,7 +1,7 @@
 //! Sealed numeric backend trait abstracting `Fix16` and `f32`.
 
 use core::fmt::Debug;
-use core::ops::{Add, Neg, Sub};
+use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 use core::time::Duration;
 
 use crate::fix16::Fix16;
@@ -21,7 +21,10 @@ pub(crate) mod sealed {
         + PartialEq
         + PartialOrd
         + Add<Output = Self>
+        + AddAssign
         + Sub<Output = Self>
+        + Mul<Output = Self>
+        + Div<Output = Self>
         + Neg<Output = Self>
     {
         const ZERO: Self;
@@ -33,7 +36,7 @@ pub(crate) mod sealed {
         const HUNDRED: Self;
         const NEG_HUNDRED: Self;
         const NEG_FIFTY: Self;
-        const FIFTY: Self;
+        const SIGMOID_MAX_X: Self;
         const C_1440: Self;
         const SECONDS_PER_HOUR: Self;
 
@@ -76,8 +79,6 @@ pub(crate) mod sealed {
         fn from_i32(x: i32) -> Self;
         fn to_i32_trunc(self) -> i32;
         fn from_duration(duration: Duration) -> Option<Self>;
-        fn mul(self, rhs: Self) -> Self;
-        fn div(self, rhs: Self) -> Self;
         fn mul_div_positive(self, rhs: Self, denom: Self) -> Self;
         fn sqrt(self) -> Self;
         fn exp(self) -> Self;
@@ -96,7 +97,8 @@ pub(crate) mod sealed {
         const HUNDRED: Self = Fix16::from_f64_const(100.0);
         const NEG_HUNDRED: Self = Fix16::from_f64_const(-100.0);
         const NEG_FIFTY: Self = Fix16::from_f64_const(-50.0);
-        const FIFTY: Self = Fix16::from_f64_const(50.0);
+        // Matches Fix16::exp's upper saturation input so `1 + x.exp()` never overflows.
+        const SIGMOID_MAX_X: Self = Fix16::from_f64_const(10.3972);
         const C_1440: Self = Fix16::from_f64_const(1440.0);
         const SECONDS_PER_HOUR: Self = Fix16::from_f64_const(3600.0);
 
@@ -152,16 +154,6 @@ pub(crate) mod sealed {
         }
 
         #[inline]
-        fn mul(self, rhs: Self) -> Self {
-            Fix16::mul(self, rhs)
-        }
-
-        #[inline]
-        fn div(self, rhs: Self) -> Self {
-            Fix16::div(self, rhs)
-        }
-
-        #[inline]
         fn mul_div_positive(self, rhs: Self, denom: Self) -> Self {
             Fix16::mul_div_positive(self, rhs, denom)
         }
@@ -203,7 +195,7 @@ pub(crate) mod sealed {
         const HUNDRED: Self = 100.0;
         const NEG_HUNDRED: Self = -100.0;
         const NEG_FIFTY: Self = -50.0;
-        const FIFTY: Self = 50.0;
+        const SIGMOID_MAX_X: Self = 50.0;
         const C_1440: Self = 1440.0;
         const SECONDS_PER_HOUR: Self = 3600.0;
 
@@ -261,16 +253,6 @@ pub(crate) mod sealed {
             } else {
                 None
             }
-        }
-
-        #[inline(always)]
-        fn mul(self, rhs: Self) -> Self {
-            self * rhs
-        }
-
-        #[inline(always)]
-        fn div(self, rhs: Self) -> Self {
-            self / rhs
         }
 
         #[inline(always)]
@@ -332,4 +314,5 @@ pub trait Scalar: sealed::Backend {}
 impl Scalar for Fix16 {}
 
 #[cfg(any(feature = "std", feature = "libm"))]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "libm"))))]
 impl Scalar for f32 {}

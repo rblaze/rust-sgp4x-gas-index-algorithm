@@ -19,13 +19,13 @@ pub(crate) enum AlgorithmKind {
 /// Evaluates `1 / (1 + exp(k * (sample - x0)))` with saturation outside `[-50, 50]`.
 #[inline]
 fn eval_sigmoid<B: Scalar>(sample: B, x0: B, k: B) -> B {
-    let x = k.mul(sample - x0);
+    let x = k * (sample - x0);
     if x < B::NEG_FIFTY {
         B::ONE
-    } else if x > B::FIFTY {
+    } else if x >= B::SIGMOID_MAX_X {
         B::ZERO
     } else {
-        B::ONE.div(B::ONE + x.exp())
+        B::ONE / (B::ONE + x.exp())
     }
 }
 
@@ -74,14 +74,14 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
         let tau_variance_hours = B::from_i32(i32::from(tuning.learning_time_gain_hours));
         let sraw_std_initial = B::from_i32(i32::from(tuning.std_initial));
 
-        let dt_hours = sampling_interval.div(B::SECONDS_PER_HOUR);
+        let dt_hours = sampling_interval / B::SECONDS_PER_HOUR;
         let gamma_mean_num =
             B::GAMMA_MEAN_TOTAL_SCALING.mul_div_positive(sampling_interval, B::SECONDS_PER_HOUR);
-        let gamma_mean_base = gamma_mean_num.div(tau_mean_hours + dt_hours);
+        let gamma_mean_base = gamma_mean_num / (tau_mean_hours + dt_hours);
 
         let gamma_variance_num =
             B::GAMMA_SCALING.mul_div_positive(sampling_interval, B::SECONDS_PER_HOUR);
-        let gamma_variance_base = gamma_variance_num.div(tau_variance_hours + dt_hours);
+        let gamma_variance_base = gamma_variance_num / (tau_variance_hours + dt_hours);
 
         let gamma_initial_mean = B::GAMMA_MEAN_TOTAL_SCALING
             .mul_div_positive(sampling_interval, tau_initial_mean + sampling_interval);
@@ -90,7 +90,7 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
             B::TAU_INITIAL_VARIANCE + sampling_interval,
         );
 
-        let sampling_interval_minutes = sampling_interval.div(B::SIXTY);
+        let sampling_interval_minutes = sampling_interval / B::SIXTY;
 
         Self {
             initialized: false,
@@ -144,10 +144,10 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
     ) {
         let uptime_limit = B::UPTIME_CAP_MAX - sampling_interval;
         if self.uptime_gamma < uptime_limit {
-            self.uptime_gamma = self.uptime_gamma + sampling_interval;
+            self.uptime_gamma += sampling_interval;
         }
         if self.uptime_gating < uptime_limit {
-            self.uptime_gating = self.uptime_gating + sampling_interval;
+            self.uptime_gating += sampling_interval;
         }
 
         let sigmoid_gamma_mean = eval_sigmoid(
@@ -156,20 +156,21 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
             B::INIT_TRANSITION_MEAN,
         );
         let gamma_mean = self.gamma_mean_base
-            + (self.gamma_initial_mean - self.gamma_mean_base).mul(sigmoid_gamma_mean);
+            + (self.gamma_initial_mean - self.gamma_mean_base) * sigmoid_gamma_mean;
 
         let gating_threshold_mean = self.gating_threshold
-            + (B::GATING_THRESHOLD_INITIAL - self.gating_threshold).mul(eval_sigmoid(
-                self.uptime_gating,
-                self.init_duration_mean,
-                B::INIT_TRANSITION_MEAN,
-            ));
+            + (B::GATING_THRESHOLD_INITIAL - self.gating_threshold)
+                * eval_sigmoid(
+                    self.uptime_gating,
+                    self.init_duration_mean,
+                    B::INIT_TRANSITION_MEAN,
+                );
         let sigmoid_gating_mean = eval_sigmoid(
             gas_index,
             gating_threshold_mean,
             B::GATING_THRESHOLD_TRANSITION,
         );
-        self.gamma_mean = sigmoid_gating_mean.mul(gamma_mean);
+        self.gamma_mean = sigmoid_gating_mean * gamma_mean;
 
         let sigmoid_gamma_variance = eval_sigmoid(
             self.uptime_gamma,
@@ -178,25 +179,25 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
         );
         let gamma_variance = self.gamma_variance_base
             + (self.gamma_initial_variance - self.gamma_variance_base)
-                .mul(sigmoid_gamma_variance - sigmoid_gamma_mean);
+                * (sigmoid_gamma_variance - sigmoid_gamma_mean);
 
         let gating_threshold_variance = self.gating_threshold
-            + (B::GATING_THRESHOLD_INITIAL - self.gating_threshold).mul(eval_sigmoid(
-                self.uptime_gating,
-                self.init_duration_variance,
-                B::INIT_TRANSITION_VARIANCE,
-            ));
+            + (B::GATING_THRESHOLD_INITIAL - self.gating_threshold)
+                * eval_sigmoid(
+                    self.uptime_gating,
+                    self.init_duration_variance,
+                    B::INIT_TRANSITION_VARIANCE,
+                );
         let sigmoid_gating_variance = eval_sigmoid(
             gas_index,
             gating_threshold_variance,
             B::GATING_THRESHOLD_TRANSITION,
         );
-        self.gamma_variance = sigmoid_gating_variance.mul(gamma_variance);
+        self.gamma_variance = sigmoid_gating_variance * gamma_variance;
 
-        let gating_step = self.sampling_interval_minutes.mul(
-            (B::ONE - sigmoid_gating_mean).mul(B::ONE_PLUS_GATING_MAX_RATIO) - B::GATING_MAX_RATIO,
-        );
-        self.gating_duration_minutes = self.gating_duration_minutes + gating_step;
+        let gating_step = self.sampling_interval_minutes
+            * ((B::ONE - sigmoid_gating_mean) * B::ONE_PLUS_GATING_MAX_RATIO - B::GATING_MAX_RATIO);
+        self.gating_duration_minutes += gating_step;
         if self.gating_duration_minutes < B::ZERO {
             self.gating_duration_minutes = B::ZERO;
         }
@@ -220,14 +221,14 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
         }
 
         if self.mean >= B::HUNDRED || self.mean <= B::NEG_HUNDRED {
-            self.sraw_offset = self.sraw_offset + self.mean;
+            self.sraw_offset += self.mean;
             self.mean = B::ZERO;
         }
 
         let sraw_shifted = sraw - self.sraw_offset;
         self.calculate_gamma(gas_index, sampling_interval, gating_max_duration_minutes);
 
-        let delta_sgp = (sraw_shifted - self.mean).div(B::GAMMA_SCALING);
+        let delta_sgp = (sraw_shifted - self.mean) / B::GAMMA_SCALING;
         let c = if delta_sgp < B::ZERO {
             self.std - delta_sgp
         } else {
@@ -235,30 +236,18 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
         };
 
         let additional_scaling = if c > B::C_1440 {
-            let ratio = c.div(B::C_1440);
-            ratio.mul(ratio)
+            let ratio = c / B::C_1440;
+            ratio * ratio
         } else {
             B::ONE
         };
 
-        let std_factor_a = additional_scaling
-            .mul(B::GAMMA_SCALING - self.gamma_variance)
-            .sqrt();
-        let std_term_1 = self
-            .std
-            .mul(self.std.div(B::GAMMA_SCALING.mul(additional_scaling)));
-        let std_term_2 = self
-            .gamma_variance
-            .mul(delta_sgp)
-            .div(additional_scaling)
-            .mul(delta_sgp);
-        self.std = std_factor_a.mul((std_term_1 + std_term_2).sqrt());
+        let std_factor_a = (additional_scaling * (B::GAMMA_SCALING - self.gamma_variance)).sqrt();
+        let std_term_1 = self.std * (self.std / (B::GAMMA_SCALING * additional_scaling));
+        let std_term_2 = ((self.gamma_variance * delta_sgp) / additional_scaling) * delta_sgp;
+        self.std = std_factor_a * (std_term_1 + std_term_2).sqrt();
 
-        self.mean = self.mean
-            + self
-                .gamma_mean
-                .mul(delta_sgp)
-                .div(B::ADDITIONAL_GAMMA_MEAN_SCALING);
+        self.mean += (self.gamma_mean * delta_sgp) / B::ADDITIONAL_GAMMA_MEAN_SCALING;
     }
 }
 
@@ -291,7 +280,7 @@ impl<B: Scalar> MoxModel<B> {
             AlgorithmKind::Nox => B::SRAW_STD_NOX,
             AlgorithmKind::Voc => -(self.sraw_std + B::SRAW_STD_BONUS_VOC),
         };
-        diff.div(denom).mul(index_gain)
+        (diff / denom) * index_gain
     }
 }
 
@@ -321,22 +310,20 @@ impl<B: Scalar> SigmoidScaled<B> {
     }
 
     fn process(&self, sample: B, index_offset: B) -> B {
-        let x = self.k.mul(sample - self.x0);
+        let x = self.k * (sample - self.x0);
         if x < B::NEG_FIFTY {
             B::SIGMOID_L
-        } else if x > B::FIFTY {
+        } else if x >= B::SIGMOID_MAX_X {
             B::ZERO
         } else if sample >= B::ZERO {
             let shift = if self.offset_default == B::ONE {
-                B::SIGMOID_NOX_SHIFT_SCALE.mul(B::ONE - index_offset)
+                B::SIGMOID_NOX_SHIFT_SCALE * (B::ONE - index_offset)
             } else {
-                (B::SIGMOID_L - B::FIVE.mul(index_offset)).div(B::FOUR)
+                (B::SIGMOID_L - B::FIVE * index_offset) / B::FOUR
             };
-            (B::SIGMOID_L + shift).div(B::ONE + x.exp()) - shift
+            (B::SIGMOID_L + shift) / (B::ONE + x.exp()) - shift
         } else {
-            index_offset
-                .div(self.offset_default)
-                .mul(B::SIGMOID_L.div(B::ONE + x.exp()))
+            (index_offset / self.offset_default) * (B::SIGMOID_L / (B::ONE + x.exp()))
         }
     }
 }
@@ -375,15 +362,15 @@ impl<B: Scalar> AdaptiveLowpass<B> {
             self.initialized = true;
         }
 
-        self.x1 = (B::ONE - self.a1).mul(self.x1) + self.a1.mul(sample);
-        self.x2 = (B::ONE - self.a2).mul(self.x2) + self.a2.mul(sample);
+        self.x1 = (B::ONE - self.a1) * self.x1 + self.a1 * sample;
+        self.x2 = (B::ONE - self.a2) * self.x2 + self.a2 * sample;
 
         let abs_delta = (self.x1 - self.x2).abs();
-        let f1 = B::LP_ALPHA.mul(abs_delta).exp();
-        let tau_a = B::LP_TAU_DIFF.mul(f1) + B::LP_TAU_FAST;
-        let a3 = sampling_interval.div(sampling_interval + tau_a);
+        let f1 = (B::LP_ALPHA * abs_delta).exp();
+        let tau_a = B::LP_TAU_DIFF * f1 + B::LP_TAU_FAST;
+        let a3 = sampling_interval / (sampling_interval + tau_a);
 
-        self.x3 = (B::ONE - a3).mul(self.x3) + a3.mul(sample);
+        self.x3 = (B::ONE - a3) * self.x3 + a3 * sample;
         self.x3
     }
 }
@@ -495,7 +482,7 @@ impl<B: Scalar> GasIndexEngine<B> {
 
     pub(crate) fn process(&mut self, sraw: u16) -> Option<u16> {
         if self.uptime <= B::INITIAL_BLACKOUT {
-            self.uptime = self.uptime + self.sampling_interval;
+            self.uptime += self.sampling_interval;
             return None;
         }
 

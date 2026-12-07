@@ -5,7 +5,7 @@
 //! Cortex-M0 and other targets without hardware floating-point or divide units.
 
 use core::fmt;
-use core::ops::{Add, Neg, Sub};
+use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 use core::time::Duration;
 
 /// Signed Q16.16 fixed-point number (16 integer bits, 16 fractional bits).
@@ -16,6 +16,10 @@ use core::time::Duration;
 /// All algorithm operations on `Fix16` use pure 32-bit integer arithmetic with
 /// no floating-point instructions, making it suitable for Cortex-M0 and other
 /// FPU-less targets.
+///
+/// Implements standard arithmetic operators (`+`, `-`, `*`, `/`, unary `-`).
+/// Division by zero panics; overflow panics when debug assertions are enabled
+/// and wraps in release builds, matching Rust's integer semantics.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -29,25 +33,26 @@ impl Fix16 {
     pub const ONE: Self = Self(0x0001_0000);
     /// Maximum representable value (`32767.99998474121`, `0x7FFF_FFFF`).
     pub const MAX: Self = Self(i32::MAX);
-    /// Minimum representable value / overflow sentinel (`0x8000_0000`).
+    /// Minimum representable value (`-32768.0`, `0x8000_0000`).
     pub const MIN: Self = Self(i32::MIN);
-    /// Overflow sentinel matching `libfixmath`'s `FIX16_OVERFLOW`.
-    const OVERFLOW: Self = Self(i32::MIN);
 
     /// Creates a `Fix16` from its raw Q16.16 `i32` representation.
     #[inline]
+    #[must_use]
     pub const fn from_raw(raw: i32) -> Self {
         Self(raw)
     }
 
     /// Returns the raw Q16.16 `i32` representation.
     #[inline]
+    #[must_use]
     pub const fn to_raw(self) -> i32 {
         self.0
     }
 
     /// Creates a `Fix16` from a 16-bit signed integer.
     #[inline]
+    #[must_use]
     pub const fn from_i16(value: i16) -> Self {
         Self((value as i32) << 16)
     }
@@ -60,22 +65,25 @@ impl Fix16 {
 
     /// Truncates toward zero to an `i32` integer (matching `fix16_cast_to_int`).
     #[inline]
+    #[must_use]
     pub const fn to_i32_trunc(self) -> i32 {
         if self.0 >= 0 {
             self.0 >> 16
         } else {
-            -(self.0.wrapping_neg() >> 16)
+            -((self.0.unsigned_abs() >> 16) as i32)
         }
     }
 
     /// Encodes the raw Q16.16 value as little-endian bytes for persistent storage.
     #[inline]
+    #[must_use]
     pub const fn to_le_bytes(self) -> [u8; 4] {
         self.0.to_le_bytes()
     }
 
     /// Decodes a `Fix16` from little-endian bytes.
     #[inline]
+    #[must_use]
     pub const fn from_le_bytes(bytes: [u8; 4]) -> Self {
         Self(i32::from_le_bytes(bytes))
     }
@@ -111,11 +119,10 @@ impl Fix16 {
         if raw <= 0 { None } else { Some(Self(raw)) }
     }
 
-    /// Multiplies two `Fix16` values with rounding and overflow detection.
-    ///
-    /// Uses a 16-bit split product (`u32` only) to avoid 64-bit multiplication
-    /// helpers on 32-bit MCUs like Cortex-M0.
-    pub(crate) fn mul(self, rhs: Self) -> Self {
+    /// Multiplies two `Fix16` values with rounding using a 16-bit split product
+    /// (`u32` only) to avoid 64-bit multiplication helpers on 32-bit MCUs like
+    /// Cortex-M0.
+    fn mul_impl(self, rhs: Self) -> Self {
         let abs0 = self.0.unsigned_abs();
         let abs1 = rhs.0.unsigned_abs();
 
@@ -136,9 +143,10 @@ impl Fix16 {
         }
 
         // Upper 17 bits must be zero to fit in signed Q16.16.
-        if (product_hi >> 15) != 0 {
-            return Self::OVERFLOW;
-        }
+        debug_assert!(
+            (product_hi >> 15) == 0,
+            "attempt to multiply Fix16 with overflow"
+        );
 
         // Round half up before discarding the lowest 16 bits.
         let (rounded_lo, round_carry) = product_lo.overflowing_add(0x8000);
@@ -158,10 +166,8 @@ impl Fix16 {
     ///
     /// Avoids hardware divide instructions and 64-bit division helpers, which
     /// are absent on Cortex-M0.
-    pub(crate) fn div(self, rhs: Self) -> Self {
-        if rhs.0 == 0 {
-            return Self::MIN;
-        }
+    fn div_impl(self, rhs: Self) -> Self {
+        assert!(rhs.0 != 0, "attempt to divide Fix16 by zero");
 
         let mut remainder = self.0.unsigned_abs();
         let mut divider = rhs.0.unsigned_abs();
@@ -175,9 +181,7 @@ impl Fix16 {
             bit <<= 1;
         }
 
-        if bit == 0 {
-            return Self::OVERFLOW;
-        }
+        debug_assert!(bit != 0, "attempt to divide Fix16 with overflow");
 
         if (divider & 0x8000_0000) != 0 {
             if remainder >= divider {
@@ -203,9 +207,10 @@ impl Fix16 {
 
         let mut result = quotient as i32;
         if (self.0 < 0) != (rhs.0 < 0) {
-            if result == Self::MIN.0 {
-                return Self::OVERFLOW;
-            }
+            debug_assert!(
+                result != Self::MIN.0,
+                "attempt to divide Fix16 with overflow"
+            );
             result = result.wrapping_neg();
         }
         Self(result)
@@ -306,7 +311,7 @@ impl Fix16 {
         let mut arg = Self::ONE.0;
         for &factor in table {
             while x >= arg {
-                res = res.mul(factor);
+                res *= factor;
                 x -= arg;
             }
             arg >>= 3;
@@ -330,7 +335,14 @@ impl Add for Fix16 {
 
     #[inline]
     fn add(self, rhs: Self) -> Self::Output {
-        Self(self.0.wrapping_add(rhs.0))
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl AddAssign for Fix16 {
+    #[inline]
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
     }
 }
 
@@ -339,7 +351,46 @@ impl Sub for Fix16 {
 
     #[inline]
     fn sub(self, rhs: Self) -> Self::Output {
-        Self(self.0.wrapping_sub(rhs.0))
+        Self(self.0 - rhs.0)
+    }
+}
+
+impl SubAssign for Fix16 {
+    #[inline]
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = *self - rhs;
+    }
+}
+
+impl Mul for Fix16 {
+    type Output = Self;
+
+    #[inline]
+    fn mul(self, rhs: Self) -> Self::Output {
+        self.mul_impl(rhs)
+    }
+}
+
+impl MulAssign for Fix16 {
+    #[inline]
+    fn mul_assign(&mut self, rhs: Self) {
+        *self = *self * rhs;
+    }
+}
+
+impl Div for Fix16 {
+    type Output = Self;
+
+    #[inline]
+    fn div(self, rhs: Self) -> Self::Output {
+        self.div_impl(rhs)
+    }
+}
+
+impl DivAssign for Fix16 {
+    #[inline]
+    fn div_assign(&mut self, rhs: Self) {
+        *self = *self / rhs;
     }
 }
 
@@ -348,7 +399,14 @@ impl Neg for Fix16 {
 
     #[inline]
     fn neg(self) -> Self::Output {
-        Self(self.0.wrapping_neg())
+        Self(-self.0)
+    }
+}
+
+impl From<i16> for Fix16 {
+    #[inline]
+    fn from(value: i16) -> Self {
+        Self::from_i16(value)
     }
 }
 
@@ -356,13 +414,207 @@ impl fmt::Display for Fix16 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let neg = self.0 < 0;
         let abs = self.0.unsigned_abs();
-        let int_part = abs >> 16;
+        let mut int_part = abs >> 16;
         // Scale 16-bit fraction to 4 decimal places without using floats.
-        let frac_part = (((abs & 0xFFFF) as u64 * 10_000) + 32_768) >> 16;
+        let mut frac_part = (((abs & 0xFFFF) as u64 * 10_000) + 32_768) >> 16;
+        if frac_part >= 10_000 {
+            int_part += 1;
+            frac_part = 0;
+        }
         if neg {
             write!(f, "-{int_part}.{frac_part:04}")
         } else {
             write!(f, "{int_part}.{frac_part:04}")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basics_conversions_and_formatting() {
+        let a = Fix16::from_i16(42);
+        assert_eq!(a, Fix16::from(42i16));
+        assert_eq!(a.to_i32_trunc(), 42);
+        assert_eq!(Fix16::from_le_bytes(a.to_le_bytes()), a);
+        assert_eq!(Fix16::from_raw(a.to_raw()), a);
+        assert_eq!(Fix16::default(), Fix16::ZERO);
+
+        let pos_frac = Fix16::from_raw((3 << 16) + 0xFFFF);
+        assert_eq!(pos_frac.to_i32_trunc(), 3);
+
+        let neg = Fix16::from_raw(-((3 << 16) + 0x8000));
+        assert_eq!(neg.to_i32_trunc(), -3);
+
+        assert_eq!(Fix16::ZERO.to_i32_trunc(), 0);
+        assert_eq!(Fix16::MAX.to_i32_trunc(), 32_767);
+        assert_eq!(Fix16::MIN.to_i32_trunc(), -32_768);
+
+        assert_eq!(
+            Fix16::from_i16(10) + Fix16::from_i16(5),
+            Fix16::from_i16(15)
+        );
+        assert_eq!(
+            Fix16::from_i16(10) - Fix16::from_i16(15),
+            Fix16::from_i16(-5)
+        );
+        assert_eq!(-Fix16::from_i16(7), Fix16::from_i16(-7));
+        assert!(Fix16::MIN < Fix16::ZERO && Fix16::ZERO < Fix16::ONE && Fix16::ONE < Fix16::MAX);
+
+        #[cfg(feature = "std")]
+        {
+            assert_eq!(std::format!("{}", Fix16::ZERO), "0.0000");
+            assert_eq!(std::format!("{a}"), "42.0000");
+            assert_eq!(std::format!("{neg}"), "-3.5000");
+            // Fractional part near 1.0 carries cleanly into the integer part.
+            assert_eq!(std::format!("{}", Fix16::from_raw(0xFFFF)), "1.0000");
+            assert_eq!(std::format!("{}", Fix16::from_raw(-0xFFFF)), "-1.0000");
+            assert_eq!(std::format!("{}", Fix16::MAX), "32768.0000");
+            assert_eq!(std::format!("{}", Fix16::MIN), "-32768.0000");
+        }
+    }
+
+    #[test]
+    fn from_f64_const_rounds_nearest() {
+        assert_eq!(Fix16::from_f64_const(0.0), Fix16::ZERO);
+        assert_eq!(Fix16::from_f64_const(1.0), Fix16::ONE);
+        assert_eq!(Fix16::from_f64_const(-1.0), Fix16::from_raw(-0x0001_0000));
+        assert_eq!(Fix16::from_f64_const(0.5), Fix16::from_raw(0x0000_8000));
+        assert_eq!(Fix16::from_f64_const(-0.5), Fix16::from_raw(-0x0000_8000));
+        assert_eq!(Fix16::from_f64_const(2.25), Fix16::from_raw(0x0002_4000));
+    }
+
+    #[test]
+    fn from_duration_edge_cases() {
+        assert_eq!(Fix16::from_duration(Duration::ZERO), None);
+        assert_eq!(Fix16::from_duration(Duration::from_nanos(1)), None);
+        assert_eq!(
+            Fix16::from_duration(Duration::from_secs(1)),
+            Some(Fix16::ONE)
+        );
+        assert_eq!(
+            Fix16::from_duration(Duration::from_millis(500)),
+            Some(Fix16::from_raw(0x0000_8000))
+        );
+        assert_eq!(
+            Fix16::from_duration(Duration::from_secs(i16::MAX as u64)),
+            Some(Fix16::from_i16(i16::MAX))
+        );
+        assert_eq!(
+            Fix16::from_duration(Duration::from_secs(i16::MAX as u64 + 1)),
+            None
+        );
+        assert_eq!(
+            Fix16::from_duration(Duration::new(i16::MAX as u64, 999_999_999)),
+            None
+        );
+    }
+
+    #[test]
+    fn mul_basic_and_signs() {
+        let two = Fix16::from_i16(2);
+        let three_half = Fix16::from_f64_const(3.5);
+        let neg_two = Fix16::from_i16(-2);
+
+        assert_eq!(two * three_half, Fix16::from_i16(7));
+        assert_eq!(neg_two * three_half, Fix16::from_i16(-7));
+        assert_eq!(neg_two * neg_two, Fix16::from_i16(4));
+        assert_eq!(Fix16::ZERO * three_half, Fix16::ZERO);
+        assert_eq!(Fix16::ONE * three_half, three_half);
+
+        // 0.5 * 0.5 = 0.25
+        let half = Fix16::from_f64_const(0.5);
+        assert_eq!(half * half, Fix16::from_f64_const(0.25));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "overflow")]
+    fn mul_overflow_panics_in_debug() {
+        let big = Fix16::from_i16(200);
+        let _ = big * big;
+    }
+
+    #[test]
+    fn div_basic_and_signs() {
+        let seven = Fix16::from_i16(7);
+        let two = Fix16::from_i16(2);
+        let neg_two = Fix16::from_i16(-2);
+
+        assert_eq!(seven / two, Fix16::from_f64_const(3.5));
+        assert_eq!(seven / neg_two, Fix16::from_f64_const(-3.5));
+        assert_eq!((-seven) / neg_two, Fix16::from_f64_const(3.5));
+        assert_eq!(Fix16::ZERO / two, Fix16::ZERO);
+    }
+
+    #[test]
+    #[should_panic(expected = "divide Fix16 by zero")]
+    fn div_by_zero_panics() {
+        let _ = Fix16::from_i16(7) / Fix16::ZERO;
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "overflow")]
+    fn div_overflow_panics_in_debug() {
+        let tiny = Fix16::from_raw(1);
+        let _ = Fix16::from_i16(1000) / tiny;
+    }
+
+    #[test]
+    fn mul_div_positive_avoids_intermediate_overflow() {
+        // 512 * 3600 would overflow Fix16::mul, but (512 * 3600) / 3600 == 512.
+        let a = Fix16::from_i16(512);
+        let b = Fix16::from_i16(3600);
+        assert_eq!(a.mul_div_positive(b, b), a);
+
+        // Result exceeding Fix16::MAX saturates to Fix16::MAX.
+        let big = Fix16::from_i16(30_000);
+        assert_eq!(big.mul_div_positive(big, Fix16::ONE), Fix16::MAX);
+    }
+
+    #[test]
+    fn sqrt_accuracy_and_non_positive() {
+        assert_eq!(Fix16::ZERO.sqrt(), Fix16::ZERO);
+        assert_eq!(Fix16::from_i16(-4).sqrt(), Fix16::ZERO);
+        assert_eq!(Fix16::ONE.sqrt(), Fix16::ONE);
+        assert_eq!(Fix16::from_i16(4).sqrt(), Fix16::from_i16(2));
+        assert_eq!(Fix16::from_i16(9).sqrt(), Fix16::from_i16(3));
+        assert_eq!(Fix16::from_i16(10_000).sqrt(), Fix16::from_i16(100));
+        assert_eq!(
+            Fix16::from_f64_const(0.25).sqrt(),
+            Fix16::from_f64_const(0.5)
+        );
+
+        // sqrt(2) ~= 1.41421356 -> 92682 in Q16.16 (within 1 LSB)
+        let sqrt2 = Fix16::from_i16(2).sqrt();
+        assert!(
+            (sqrt2.to_raw() - Fix16::from_f64_const(core::f64::consts::SQRT_2).to_raw()).abs() <= 1
+        );
+    }
+
+    #[test]
+    fn exp_bounds_and_values() {
+        assert_eq!(Fix16::ZERO.exp(), Fix16::ONE);
+        assert_eq!(Fix16::from_i16(11).exp(), Fix16::MAX);
+        assert_eq!(Fix16::from_i16(-12).exp(), Fix16::ZERO);
+
+        // exp(1) ~= e (2.71828...)
+        let e_pos = Fix16::ONE.exp();
+        assert!((e_pos.to_raw() - Fix16::from_f64_const(core::f64::consts::E).to_raw()).abs() <= 2);
+
+        // exp(-1) ~= 0.36788
+        let e_neg = Fix16::from_i16(-1).exp();
+        assert!((e_neg.to_raw() - Fix16::from_f64_const(0.3678794).to_raw()).abs() <= 2);
+    }
+
+    #[test]
+    fn abs_values() {
+        assert_eq!(Fix16::ZERO.abs(), Fix16::ZERO);
+        assert_eq!(Fix16::from_i16(5).abs(), Fix16::from_i16(5));
+        assert_eq!(Fix16::from_i16(-5).abs(), Fix16::from_i16(5));
+        assert_eq!(Fix16::MIN.abs(), Fix16::MIN);
     }
 }

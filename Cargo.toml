@@ -2,10 +2,18 @@
 name = "sgp4x-gas-index-algorithm"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 license = "BSD-3-Clause"
 description = "Pure Rust no_std/no_alloc implementation of Sensirion's VOC and NOx Gas Index Algorithm with f32 and Q16.16 fixed-point backends"
+readme = "README.md"
+repository = "https://github.com/rblaze/rust-sgp4x-gas-index-algorithm"
 keywords = ["sensirion", "sgp40", "sgp41", "voc", "nox"]
 categories = ["embedded", "no-std", "no-std::no-alloc", "algorithms"]
+exclude = ["tests/c_reference.rs", "Cargo.lock"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["std"]
