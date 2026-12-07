@@ -91,11 +91,11 @@ jobs:
     name: C Reference Differential Tests
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout upstream Sensirion C reference (v3.2.0)
+      - name: Checkout upstream Sensirion C reference (3.2.0)
         uses: actions/checkout@v4
         with:
           repository: Sensirion/gas-index-algorithm
-          ref: v3.2.0
+          ref: 3.2.0
           path: ref-workspace
       - name: Checkout crate under ref-workspace
         uses: actions/checkout@v4
