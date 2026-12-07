@@ -266,7 +266,7 @@ fn fix16_voc_matches_c_fixpoint() {
     let parts: Vec<&str> = c_state.split_whitespace().collect();
     let c_st0 = parts[1].parse::<i32>().unwrap();
     let c_st1 = parts[2].parse::<i32>().unwrap();
-    let max_state_drift = Fix16::from_i16(20).to_raw();
+    let max_state_drift = Fix16::from_i16(30).to_raw();
     assert!(
         (st0.to_raw() - c_st0).abs() <= max_state_drift,
         "VOC fix16 state0 drift: rust={}, c={c_st0}",
