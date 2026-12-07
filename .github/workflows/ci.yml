@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy (no_std, Fix16 only)
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - name: Clippy (no_std + libm)
+        run: cargo clippy --all-targets --no-default-features --features libm -- -D warnings
+      - name: Clippy (no_std + serde + defmt)
+        run: cargo clippy --all-targets --no-default-features --features serde,defmt -- -D warnings
+      - name: Clippy (default / std)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (all features)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+  test:
+    name: Unit & Doc Tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no_std (Fix16)
+            flags: --no-default-features
+          - name: no_std + libm
+            flags: --no-default-features --features libm
+          - name: std (default)
+            flags: ""
+          - name: all features
+            flags: --all-features
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run unit tests
+        run: cargo test --lib --test unit ${{ matrix.flags }}
+      - name: Run doc tests
+        run: cargo test --doc ${{ matrix.flags }}
+
+  embedded:
+    name: Embedded Cross-Compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv6m-none-eabi,thumbv7em-none-eabihf
+      - uses: Swatinem/rust-cache@v2
+      - name: Cortex-M0 (thumbv6m-none-eabi, Fix16, zero deps)
+        run: cargo check --target thumbv6m-none-eabi --no-default-features
+      - name: Cortex-M0 (thumbv6m-none-eabi, Fix16 + serde + defmt)
+        run: cargo check --target thumbv6m-none-eabi --no-default-features --features serde,defmt
+      - name: Cortex-M4F (thumbv7em-none-eabihf, no_std + libm)
+        run: cargo check --target thumbv7em-none-eabihf --no-default-features --features libm
+      - name: Cortex-M4F (thumbv7em-none-eabihf, no_std + libm + serde + defmt)
+        run: cargo check --target thumbv7em-none-eabihf --no-default-features --features libm,serde,defmt
+
+  c-reference:
+    name: C Reference Differential Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upstream Sensirion C reference (v3.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: Sensirion/gas-index-algorithm
+          ref: v3.2.0
+          path: ref-workspace
+      - name: Checkout crate under ref-workspace
+        uses: actions/checkout@v4
+        with:
+          path: ref-workspace/gas-index-algorithm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ref-workspace/gas-index-algorithm
+      - name: Differential test (no_std, Fix16 vs C fixpoint)
+        working-directory: ref-workspace/gas-index-algorithm
+        run: cargo test --test c_reference --no-default-features
+      - name: Differential test (no_std + libm vs C float & fixpoint)
+        working-directory: ref-workspace/gas-index-algorithm
+        run: cargo test --test c_reference --no-default-features --features libm
+      - name: Differential test (std vs C float & fixpoint)
+        working-directory: ref-workspace/gas-index-algorithm
+        run: cargo test --test c_reference
+
+  docs:
+    name: Rustdoc
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build docs (no_std)
+        run: cargo doc --no-deps --no-default-features
+      - name: Build docs (all features)
+        run: cargo doc --no-deps --all-features

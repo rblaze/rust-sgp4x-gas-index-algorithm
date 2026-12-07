@@ -1,0 +1,24 @@
+[package]
+name = "sgp4x-gas-index-algorithm"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "Pure Rust no_std/no_alloc implementation of Sensirion's VOC and NOx Gas Index Algorithm with f32 and Q16.16 fixed-point backends"
+keywords = ["sensirion", "sgp40", "sgp41", "voc", "nox"]
+categories = ["embedded", "no-std", "no-std::no-alloc", "algorithms"]
+
+[features]
+default = ["std"]
+# Enables standard library support and the hardware-accelerated f32 backend.
+std = []
+# Enables the f32 backend in no_std environments using pure-Rust libm math.
+libm = ["dep:libm"]
+# Enables Serialize/Deserialize for VocState and tuning configuration types.
+serde = ["dep:serde"]
+# Enables defmt::Format for embedded logging.
+defmt = ["dep:defmt"]
+
+[dependencies]
+libm = { version = "0.2", optional = true }
+serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
+defmt = { version = "1.0", optional = true }
