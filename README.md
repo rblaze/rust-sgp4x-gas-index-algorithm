@@ -10,8 +10,7 @@ Index Algorithm (v3.2.0) for SGP40 and SGP41 metal-oxide gas sensors.
   - `Fix16` (`FixedVocAlgorithm`, `FixedNoxAlgorithm`): Always available with zero
     dependencies. Uses 32-bit integer Q16.16 fixed-point arithmetic with no
     floating-point or hardware-divide instructions, targeting Cortex-M0 and other
-    FPU-less microcontrollers. Bit-exact against Sensirion's fixed-point C
-    reference.
+    FPU-less microcontrollers.
   - `f32` (`FloatVocAlgorithm`, `FloatNoxAlgorithm`): Enabled via `std`
     (default) or `libm` (`no_std`), using native floating-point arithmetic.
 - **Custom sampling intervals and tuning:** Configure sampling intervals up to

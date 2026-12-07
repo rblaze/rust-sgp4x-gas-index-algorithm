@@ -1,8 +1,8 @@
 //! Signed Q16.16 fixed-point arithmetic for FPU-less microcontrollers.
 //!
-//! Arithmetic semantics match Sensirion's fixed-point C reference
-//! implementation (derived from `libfixmath`) so outputs remain bit-exact on
-//! Cortex-M0 and other targets without hardware floating-point or divide units.
+//! Uses pure 32-bit integer algorithms (derived from Sensirion's fixed-point C
+//! reference / `libfixmath`) so Cortex-M0 and other targets without hardware
+//! floating-point or divide units require no soft-float or 64-bit helpers.
 
 use core::fmt;
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
