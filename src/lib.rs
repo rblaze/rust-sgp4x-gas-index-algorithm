@@ -27,7 +27,7 @@
 //! # Quick Start
 //!
 //! ```
-//! use gas_index_algorithm::FixedVocAlgorithm;
+//! use sgp4x_gas_index_algorithm::FixedVocAlgorithm;
 //!
 //! let mut voc = FixedVocAlgorithm::new();
 //!

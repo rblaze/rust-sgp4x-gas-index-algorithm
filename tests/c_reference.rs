@@ -235,6 +235,7 @@ fn build_nox_signal(len: usize) -> Vec<u16> {
 }
 
 #[test]
+#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
 fn fix16_voc_bit_exact_against_c_fixpoint() {
     let samples = build_voc_signal(16_000);
     let tuning = VocTuning::default();
@@ -265,6 +266,7 @@ fn fix16_voc_bit_exact_against_c_fixpoint() {
 }
 
 #[test]
+#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
 fn fix16_nox_bit_exact_against_c_fixpoint() {
     let samples = build_nox_signal(16_000);
     let tuning = NoxTuning::default();
@@ -288,6 +290,7 @@ fn fix16_nox_bit_exact_against_c_fixpoint() {
 }
 
 #[test]
+#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
 fn fix16_custom_tuning_and_state_persistence_bit_exact_against_c_fixpoint() {
     let tuning = VocTuning {
         index_offset: 120,
@@ -337,6 +340,7 @@ fn fix16_custom_tuning_and_state_persistence_bit_exact_against_c_fixpoint() {
 
 #[cfg(any(feature = "std", feature = "libm"))]
 #[test]
+#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
 fn float_voc_matches_c_float_1s_and_10s() {
     for interval_secs in [1u64, 10u64] {
         let samples = build_voc_signal(if interval_secs == 1 { 16_000 } else { 2_500 });
@@ -388,6 +392,7 @@ fn float_voc_matches_c_float_1s_and_10s() {
 
 #[cfg(any(feature = "std", feature = "libm"))]
 #[test]
+#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
 fn float_nox_matches_c_float_1s_and_10s() {
     for interval_secs in [1u64, 10u64] {
         let samples = build_nox_signal(if interval_secs == 1 { 16_000 } else { 2_500 });
@@ -422,6 +427,7 @@ fn float_nox_matches_c_float_1s_and_10s() {
 
 #[cfg(any(feature = "std", feature = "libm"))]
 #[test]
+#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
 fn float_custom_tuning_and_state_persistence_matches_c_float() {
     let tuning = VocTuning {
         index_offset: 80,

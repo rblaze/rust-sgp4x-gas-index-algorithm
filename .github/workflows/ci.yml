@@ -66,10 +66,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Run unit tests
-        run: cargo test --lib --test unit ${{ matrix.flags }}
-      - name: Run doc tests
-        run: cargo test --doc ${{ matrix.flags }}
+      - name: Run tests
+        run: cargo test ${{ matrix.flags }}
 
   embedded:
     name: Embedded Cross-Compile
@@ -109,13 +107,13 @@ jobs:
           workspaces: ref-workspace/gas-index-algorithm
       - name: Differential test (no_std, Fix16 vs C fixpoint)
         working-directory: ref-workspace/gas-index-algorithm
-        run: cargo test --test c_reference --no-default-features
+        run: cargo test --test c_reference --no-default-features -- --ignored
       - name: Differential test (no_std + libm vs C float & fixpoint)
         working-directory: ref-workspace/gas-index-algorithm
-        run: cargo test --test c_reference --no-default-features --features libm
+        run: cargo test --test c_reference --no-default-features --features libm -- --ignored
       - name: Differential test (std vs C float & fixpoint)
         working-directory: ref-workspace/gas-index-algorithm
-        run: cargo test --test c_reference
+        run: cargo test --test c_reference -- --ignored
 
   docs:
     name: Rustdoc

@@ -85,7 +85,7 @@ impl core::error::Error for ConfigError {}
 /// override only the fields you need:
 ///
 /// ```
-/// use gas_index_algorithm::VocTuning;
+/// use sgp4x_gas_index_algorithm::VocTuning;
 ///
 /// let tuning = VocTuning {
 ///     index_offset: 120,
@@ -170,7 +170,7 @@ impl VocTuning {
 /// `std_initial`, which Sensirion specifies as unused for the NOx algorithm.
 ///
 /// ```
-/// use gas_index_algorithm::NoxTuning;
+/// use sgp4x_gas_index_algorithm::NoxTuning;
 ///
 /// let tuning = NoxTuning {
 ///     gating_max_duration_minutes: 360,
