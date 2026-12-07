@@ -95,6 +95,9 @@ int main(void) {
 "#;
 
 fn repo_root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SENSIRION_C_REF_DIR") {
+        return PathBuf::from(dir);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("crate lives in workspace subdirectory")
@@ -235,7 +238,7 @@ fn build_nox_signal(len: usize) -> Vec<u16> {
 }
 
 #[test]
-#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
+#[ignore = "requires upstream Sensirion C reference sources in SENSIRION_C_REF_DIR or parent directory"]
 fn fix16_voc_matches_c_fixpoint() {
     let samples = build_voc_signal(16_000);
     let tuning = VocTuning::default();
@@ -280,7 +283,7 @@ fn fix16_voc_matches_c_fixpoint() {
 }
 
 #[test]
-#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
+#[ignore = "requires upstream Sensirion C reference sources in SENSIRION_C_REF_DIR or parent directory"]
 fn fix16_nox_bit_exact_against_c_fixpoint() {
     let samples = build_nox_signal(16_000);
     let tuning = NoxTuning::default();
@@ -304,7 +307,7 @@ fn fix16_nox_bit_exact_against_c_fixpoint() {
 }
 
 #[test]
-#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
+#[ignore = "requires upstream Sensirion C reference sources in SENSIRION_C_REF_DIR or parent directory"]
 fn fix16_custom_tuning_and_state_persistence_bit_exact_against_c_fixpoint() {
     let tuning = VocTuning {
         index_offset: 120,
@@ -354,7 +357,7 @@ fn fix16_custom_tuning_and_state_persistence_bit_exact_against_c_fixpoint() {
 
 #[cfg(any(feature = "std", feature = "libm"))]
 #[test]
-#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
+#[ignore = "requires upstream Sensirion C reference sources in SENSIRION_C_REF_DIR or parent directory"]
 fn float_voc_matches_c_float_1s_and_10s() {
     for interval_secs in [1u64, 10u64] {
         let samples = build_voc_signal(if interval_secs == 1 { 16_000 } else { 2_500 });
@@ -393,12 +396,14 @@ fn float_voc_matches_c_float_1s_and_10s() {
         let parts: Vec<&str> = c_state.split_whitespace().collect();
         let c_st0: f32 = parts[1].parse().unwrap();
         let c_st1: f32 = parts[2].parse().unwrap();
+        let tol0 = 1e-5 * c_st0.abs().max(1.0);
+        let tol1 = 1e-5 * c_st1.abs().max(1.0);
         assert!(
-            (st0 - c_st0).abs() <= 1e-3,
+            (st0 - c_st0).abs() <= tol0,
             "VOC f32 state0 drift: rust={st0}, c={c_st0}"
         );
         assert!(
-            (st1 - c_st1).abs() <= 1e-3,
+            (st1 - c_st1).abs() <= tol1,
             "VOC f32 state1 drift: rust={st1}, c={c_st1}"
         );
     }
@@ -406,7 +411,7 @@ fn float_voc_matches_c_float_1s_and_10s() {
 
 #[cfg(any(feature = "std", feature = "libm"))]
 #[test]
-#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
+#[ignore = "requires upstream Sensirion C reference sources in SENSIRION_C_REF_DIR or parent directory"]
 fn float_nox_matches_c_float_1s_and_10s() {
     for interval_secs in [1u64, 10u64] {
         let samples = build_nox_signal(if interval_secs == 1 { 16_000 } else { 2_500 });
@@ -441,7 +446,7 @@ fn float_nox_matches_c_float_1s_and_10s() {
 
 #[cfg(any(feature = "std", feature = "libm"))]
 #[test]
-#[ignore = "requires upstream Sensirion C reference sources in parent directory"]
+#[ignore = "requires upstream Sensirion C reference sources in SENSIRION_C_REF_DIR or parent directory"]
 fn float_custom_tuning_and_state_persistence_matches_c_float() {
     let tuning = VocTuning {
         index_offset: 80,
