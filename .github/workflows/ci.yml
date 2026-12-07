@@ -27,6 +27,18 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  msrv:
+    name: MSRV (1.85)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - uses: Swatinem/rust-cache@v2
+      - name: Check MSRV (no_std, Fix16)
+        run: cargo check --lib --no-default-features
+      - name: Check MSRV (all features)
+        run: cargo check --lib --all-features
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -58,6 +70,8 @@ jobs:
             flags: --no-default-features
           - name: no_std + libm
             flags: --no-default-features --features libm
+          - name: no_std + libm + serde + defmt
+            flags: --no-default-features --features libm,serde,defmt
           - name: std (default)
             flags: ""
           - name: all features
