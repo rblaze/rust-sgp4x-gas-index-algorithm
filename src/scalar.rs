@@ -79,7 +79,12 @@ pub(crate) mod sealed {
         fn from_i32(x: i32) -> Self;
         fn to_i32_trunc(self) -> i32;
         fn from_duration(duration: Duration) -> Option<Self>;
+        fn saturating_add(self, rhs: Self) -> Self;
+        fn saturating_sub(self, rhs: Self) -> Self;
+        fn saturating_mul(self, rhs: Self) -> Self;
         fn mul_div_positive(self, rhs: Self, denom: Self) -> Self;
+        fn mul_div_8(self, rhs: Self) -> Self;
+        fn variance_delta_for_scaling(abs_delta: Self, gamma_variance: Self) -> Self;
         fn sqrt(self) -> Self;
         fn exp(self) -> Self;
         fn abs(self) -> Self;
@@ -153,9 +158,47 @@ pub(crate) mod sealed {
             Fix16::from_duration(duration)
         }
 
+        #[inline(always)]
+        fn saturating_add(self, rhs: Self) -> Self {
+            Fix16::saturating_add(self, rhs)
+        }
+
+        #[inline(always)]
+        fn saturating_sub(self, rhs: Self) -> Self {
+            Fix16::saturating_sub(self, rhs)
+        }
+
+        #[inline]
+        fn saturating_mul(self, rhs: Self) -> Self {
+            Fix16::saturating_mul(self, rhs)
+        }
+
         #[inline]
         fn mul_div_positive(self, rhs: Self, denom: Self) -> Self {
             Fix16::mul_div_positive(self, rhs, denom)
+        }
+
+        #[inline]
+        fn mul_div_8(self, rhs: Self) -> Self {
+            Fix16::mul_div_8(self, rhs)
+        }
+
+        #[inline]
+        fn variance_delta_for_scaling(abs_delta: Self, gamma_variance: Self) -> Self {
+            const ONE_SIXTEENTH: Fix16 = Fix16::from_f64_const(0.0625);
+            if gamma_variance <= ONE_SIXTEENTH {
+                abs_delta
+            } else {
+                // At sampling intervals above ~2.5 s, `gamma_variance * delta_sgp^2`
+                // can overflow Q16.16 while `std + |delta_sgp| <= 1440`. Weighting
+                // `|delta_sgp|` by `sqrt(64 * gamma_variance)` raises
+                // `additional_scaling` (which cancels out algebraically) so
+                // intermediate variance terms remain within Q16.16.
+                Self::GAMMA_SCALING
+                    .saturating_mul(gamma_variance)
+                    .sqrt()
+                    .saturating_mul(abs_delta)
+            }
         }
 
         #[inline]
@@ -256,8 +299,33 @@ pub(crate) mod sealed {
         }
 
         #[inline(always)]
+        fn saturating_add(self, rhs: Self) -> Self {
+            self + rhs
+        }
+
+        #[inline(always)]
+        fn saturating_sub(self, rhs: Self) -> Self {
+            self - rhs
+        }
+
+        #[inline(always)]
+        fn saturating_mul(self, rhs: Self) -> Self {
+            self * rhs
+        }
+
+        #[inline(always)]
         fn mul_div_positive(self, rhs: Self, denom: Self) -> Self {
             (self * rhs) / denom
+        }
+
+        #[inline(always)]
+        fn mul_div_8(self, rhs: Self) -> Self {
+            (self * rhs) / Self::ADDITIONAL_GAMMA_MEAN_SCALING
+        }
+
+        #[inline(always)]
+        fn variance_delta_for_scaling(abs_delta: Self, _gamma_variance: Self) -> Self {
+            abs_delta
         }
 
         #[inline(always)]

@@ -197,7 +197,7 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
 
         let gating_step = self.sampling_interval_minutes
             * ((B::ONE - sigmoid_gating_mean) * B::ONE_PLUS_GATING_MAX_RATIO - B::GATING_MAX_RATIO);
-        self.gating_duration_minutes += gating_step;
+        self.gating_duration_minutes = self.gating_duration_minutes.saturating_add(gating_step);
         if self.gating_duration_minutes < B::ZERO {
             self.gating_duration_minutes = B::ZERO;
         }
@@ -221,33 +221,40 @@ impl<B: Scalar> MeanVarianceEstimator<B> {
         }
 
         if self.mean >= B::HUNDRED || self.mean <= B::NEG_HUNDRED {
-            self.sraw_offset += self.mean;
+            self.sraw_offset = self.sraw_offset.saturating_add(self.mean);
             self.mean = B::ZERO;
         }
 
-        let sraw_shifted = sraw - self.sraw_offset;
+        let sraw_shifted = sraw.saturating_sub(self.sraw_offset);
         self.calculate_gamma(gas_index, sampling_interval, gating_max_duration_minutes);
 
-        let delta_sgp = (sraw_shifted - self.mean) / B::GAMMA_SCALING;
-        let c = if delta_sgp < B::ZERO {
-            self.std - delta_sgp
-        } else {
-            self.std + delta_sgp
-        };
+        let delta_sgp = sraw_shifted.saturating_sub(self.mean) / B::GAMMA_SCALING;
+        let abs_delta = delta_sgp.abs();
+        let c = self.std.saturating_add(B::variance_delta_for_scaling(
+            abs_delta,
+            self.gamma_variance,
+        ));
 
         let additional_scaling = if c > B::C_1440 {
             let ratio = c / B::C_1440;
-            ratio * ratio
+            ratio.saturating_mul(ratio)
         } else {
             B::ONE
         };
 
-        let std_factor_a = (additional_scaling * (B::GAMMA_SCALING - self.gamma_variance)).sqrt();
-        let std_term_1 = self.std * (self.std / (B::GAMMA_SCALING * additional_scaling));
-        let std_term_2 = ((self.gamma_variance * delta_sgp) / additional_scaling) * delta_sgp;
-        self.std = std_factor_a * (std_term_1 + std_term_2).sqrt();
+        let std_factor_a = additional_scaling
+            .saturating_mul(B::GAMMA_SCALING - self.gamma_variance)
+            .sqrt();
+        let std_term_1 = self
+            .std
+            .saturating_mul(self.std / B::GAMMA_SCALING.saturating_mul(additional_scaling));
+        let std_term_2 = ((self.gamma_variance.saturating_mul(delta_sgp)) / additional_scaling)
+            .saturating_mul(delta_sgp);
+        self.std = std_factor_a.saturating_mul(std_term_1.saturating_add(std_term_2).sqrt());
 
-        self.mean += (self.gamma_mean * delta_sgp) / B::ADDITIONAL_GAMMA_MEAN_SCALING;
+        self.mean = self
+            .mean
+            .saturating_add(self.gamma_mean.mul_div_8(delta_sgp));
     }
 }
 
@@ -275,12 +282,12 @@ impl<B: Scalar> MoxModel<B> {
 
     #[inline]
     fn process(&self, kind: AlgorithmKind, sraw: B, index_gain: B) -> B {
-        let diff = sraw - self.sraw_mean;
+        let diff = sraw.saturating_sub(self.sraw_mean);
         let denom = match kind {
             AlgorithmKind::Nox => B::SRAW_STD_NOX,
-            AlgorithmKind::Voc => -(self.sraw_std + B::SRAW_STD_BONUS_VOC),
+            AlgorithmKind::Voc => -(self.sraw_std.saturating_add(B::SRAW_STD_BONUS_VOC)),
         };
-        (diff / denom) * index_gain
+        (diff / denom).saturating_mul(index_gain)
     }
 }
 
@@ -310,7 +317,7 @@ impl<B: Scalar> SigmoidScaled<B> {
     }
 
     fn process(&self, sample: B, index_offset: B) -> B {
-        let x = self.k * (sample - self.x0);
+        let x = self.k.saturating_mul(sample.saturating_sub(self.x0));
         if x < B::NEG_FIFTY {
             B::SIGMOID_L
         } else if x >= B::SIGMOID_MAX_X {

@@ -88,6 +88,43 @@ impl Fix16 {
         Self(i32::from_le_bytes(bytes))
     }
 
+    /// Saturating fixed-point addition, clamping at [`Self::MIN`] and [`Self::MAX`].
+    #[inline]
+    #[must_use]
+    pub const fn saturating_add(self, rhs: Self) -> Self {
+        Self(self.0.saturating_add(rhs.0))
+    }
+
+    /// Saturating fixed-point subtraction, clamping at [`Self::MIN`] and [`Self::MAX`].
+    #[inline]
+    #[must_use]
+    pub const fn saturating_sub(self, rhs: Self) -> Self {
+        Self(self.0.saturating_sub(rhs.0))
+    }
+
+    /// Saturating fixed-point multiplication with half-up rounding, clamping at
+    /// [`Self::MIN`] and [`Self::MAX`] instead of overflowing.
+    #[must_use]
+    pub fn saturating_mul(self, rhs: Self) -> Self {
+        if self.0 == 0 || rhs.0 == 0 {
+            return Self::ZERO;
+        }
+        let neg = (self.0 < 0) != (rhs.0 < 0);
+        let (mut product_hi, product_lo) = Self::unsigned_wide_mul(self, rhs);
+
+        let (rounded_lo, round_carry) = product_lo.overflowing_add(0x8000);
+        if round_carry {
+            product_hi = product_hi.wrapping_add(1);
+        }
+
+        if (product_hi >> 15) != 0 {
+            return if neg { Self::MIN } else { Self::MAX };
+        }
+
+        let mag = ((product_hi << 16) | (rounded_lo >> 16)) as i32;
+        Self(if neg { -mag } else { mag })
+    }
+
     /// Compile-time conversion from `f64` matching Sensirion's `F16(x)` macro.
     ///
     /// Only invoked in `const` contexts so no runtime floating-point code is
@@ -119,10 +156,10 @@ impl Fix16 {
         if raw <= 0 { None } else { Some(Self(raw)) }
     }
 
-    /// Multiplies two `Fix16` values with rounding using a 16-bit split product
-    /// (`u32` only) to avoid 64-bit multiplication helpers on 32-bit MCUs like
-    /// Cortex-M0.
-    fn mul_impl(self, rhs: Self) -> Self {
+    /// Computes the unsigned 64-bit Q32.32 magnitude product `|self| * |rhs|`
+    /// as `(hi, lo)` using pure 32-bit arithmetic.
+    #[inline]
+    fn unsigned_wide_mul(self, rhs: Self) -> (u32, u32) {
         let abs0 = self.0.unsigned_abs();
         let abs1 = rhs.0.unsigned_abs();
 
@@ -137,10 +174,18 @@ impl Fix16 {
 
         let mut product_hi = ac.wrapping_add(ad_cb >> 16);
         let ad_cb_temp = ad_cb << 16;
-        let (mut product_lo, carry) = bd.overflowing_add(ad_cb_temp);
+        let (product_lo, carry) = bd.overflowing_add(ad_cb_temp);
         if carry {
             product_hi = product_hi.wrapping_add(1);
         }
+        (product_hi, product_lo)
+    }
+
+    /// Multiplies two `Fix16` values with rounding using a 16-bit split product
+    /// (`u32` only) to avoid 64-bit multiplication helpers on 32-bit MCUs like
+    /// Cortex-M0.
+    fn mul_impl(self, rhs: Self) -> Self {
+        let (mut product_hi, mut product_lo) = Self::unsigned_wide_mul(self, rhs);
 
         // Upper 17 bits must be zero to fit in signed Q16.16.
         debug_assert!(
@@ -214,6 +259,35 @@ impl Fix16 {
             result = result.wrapping_neg();
         }
         Self(result)
+    }
+
+    /// Computes `(self * rhs) / 8` with saturation, preserving exact two-step
+    /// `(self * rhs) / 8` rounding when `self * rhs` fits in `Fix16` while
+    /// avoiding intermediate Q16.16 overflow for larger products.
+    pub(crate) fn mul_div_8(self, rhs: Self) -> Self {
+        if self.0 == 0 || rhs.0 == 0 {
+            return Self::ZERO;
+        }
+        let neg = (self.0 < 0) != (rhs.0 < 0);
+        let (product_hi, product_lo) = Self::unsigned_wide_mul(self, rhs);
+
+        let (rounded_lo, round_carry) = product_lo.overflowing_add(0x8000);
+        let rounded_hi = product_hi.wrapping_add(u32::from(round_carry));
+        if (rounded_hi >> 15) == 0 {
+            // Fits in signed Q16.16: preserve bit-exact two-step rounding with C reference.
+            let mag = ((rounded_hi << 16) | (rounded_lo >> 16)) as i32;
+            let prod = Self(if neg { -mag } else { mag });
+            return prod / Self::from_i32(8);
+        }
+
+        // Shift Q32.32 product right by 19 bits (16 fractional + log2(8)) with half-up rounding.
+        let (lo2, carry2) = product_lo.overflowing_add(1 << 18);
+        let hi2 = product_hi.wrapping_add(u32::from(carry2));
+        if (hi2 >> 18) != 0 {
+            return if neg { Self::MIN } else { Self::MAX };
+        }
+        let mag = ((hi2 << 13) | (lo2 >> 19)) as i32;
+        Self(if neg { -mag } else { mag })
     }
 
     /// Computes `(self * rhs) / denom` for non-negative initialization constants
@@ -616,5 +690,44 @@ mod tests {
         assert_eq!(Fix16::from_i16(5).abs(), Fix16::from_i16(5));
         assert_eq!(Fix16::from_i16(-5).abs(), Fix16::from_i16(5));
         assert_eq!(Fix16::MIN.abs(), Fix16::MIN);
+    }
+
+    #[test]
+    fn saturating_ops_and_mul_div_8() {
+        assert_eq!(Fix16::MAX.saturating_add(Fix16::ONE), Fix16::MAX);
+        assert_eq!(Fix16::MIN.saturating_sub(Fix16::ONE), Fix16::MIN);
+        assert_eq!(
+            Fix16::from_i16(10).saturating_add(Fix16::from_i16(-3)),
+            Fix16::from_i16(7)
+        );
+        assert_eq!(
+            Fix16::from_i16(10).saturating_sub(Fix16::from_i16(15)),
+            Fix16::from_i16(-5)
+        );
+
+        let big = Fix16::from_i16(1000);
+        let neg_big = Fix16::from_i16(-1000);
+        assert_eq!(big.saturating_mul(big), Fix16::MAX);
+        assert_eq!(big.saturating_mul(neg_big), Fix16::MIN);
+        assert_eq!(neg_big.saturating_mul(neg_big), Fix16::MAX);
+        assert_eq!(Fix16::MIN.saturating_mul(Fix16::ZERO), Fix16::ZERO);
+        assert_eq!(Fix16::ZERO.saturating_mul(Fix16::MIN), Fix16::ZERO);
+        assert_eq!(Fix16::MIN.saturating_mul(Fix16::ONE), Fix16::MIN);
+        assert_eq!(
+            Fix16::from_i16(-2).saturating_mul(Fix16::from_f64_const(3.5)),
+            Fix16::from_i16(-7)
+        );
+
+        // Intermediate product 256 * 256 = 65536 overflows Fix16, but / 8 == 8192 fits.
+        let c256 = Fix16::from_i16(256);
+        assert_eq!(c256.mul_div_8(c256), Fix16::from_i16(8192));
+        assert_eq!(c256.mul_div_8(-c256), Fix16::from_i16(-8192));
+        // When product > 8 * 32767, mul_div_8 saturates cleanly.
+        assert_eq!(big.mul_div_8(big), Fix16::MAX);
+        assert_eq!(big.mul_div_8(neg_big), Fix16::MIN);
+        // When product fits in Fix16, mul_div_8 matches `(a * b) / 8`.
+        let g = Fix16::from_f64_const(24.38);
+        let d = Fix16::from_f64_const(-123.45);
+        assert_eq!(g.mul_div_8(d), (g * d) / Fix16::from_i16(8));
     }
 }

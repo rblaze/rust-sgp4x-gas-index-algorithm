@@ -325,6 +325,105 @@ fn default_constructors_match_documented_defaults() {
     assert_eq!(nox.tuning(), NoxTuning::default());
 }
 
+#[test]
+fn fix16_extreme_valid_tuning_and_intervals_do_not_overflow() {
+    // High gain_factor (1000) and low std_initial (10) previously overflowed
+    // Q16.16 in MoxModel and SigmoidScaled even on normal clean-air readings.
+    let extreme_voc = VocTuning {
+        index_offset: 250,
+        learning_time_offset_hours: 1,
+        learning_time_gain_hours: 1,
+        gating_max_duration_minutes: 3000,
+        std_initial: 10,
+        gain_factor: 1000,
+    };
+    let mut voc_1s = FixedVocAlgorithm::try_with_config(Duration::from_secs(1), extreme_voc)
+        .expect("valid extreme VOC tuning");
+    for _ in 0..46 {
+        assert_eq!(voc_1s.process(30_000), None);
+    }
+    // First post-blackout sample has sraw_mean == 0 -> large negative normalized MOx value;
+    // must saturate cleanly toward low VOC index rather than wrapping positive to 500.
+    let first = voc_1s.process(30_000).unwrap();
+    assert!(
+        first <= 250,
+        "expected low/baseline index on first sample, got {first}"
+    );
+
+    for &sraw in &[55_000u16, 20_001, 65_000, 0, 52_767, 20_001, 30_000] {
+        for _ in 0..20 {
+            let idx = voc_1s.process(sraw).unwrap();
+            assert!((1..=500).contains(&idx));
+        }
+    }
+
+    // Maximum 1-hour sampling interval with maximum initial std (5000) and full-scale swings.
+    let wide_voc = VocTuning {
+        index_offset: 1,
+        learning_time_offset_hours: 1,
+        learning_time_gain_hours: 1,
+        gating_max_duration_minutes: 0,
+        std_initial: 5000,
+        gain_factor: 1000,
+    };
+    let mut voc_1h = FixedVocAlgorithm::try_with_config(MAX_SAMPLING_INTERVAL, wide_voc).unwrap();
+    assert_eq!(voc_1h.process(30_000), None);
+    for &sraw in &[52_767u16, 20_001, 52_767, 20_001, 31_000] {
+        let idx = voc_1h.process(sraw).unwrap();
+        assert!((1..=500).contains(&idx));
+    }
+
+    let extreme_nox = NoxTuning {
+        index_offset: 250,
+        learning_time_offset_hours: 1,
+        gating_max_duration_minutes: 3000,
+        gain_factor: 1000,
+    };
+    let mut nox_1h =
+        FixedNoxAlgorithm::try_with_config(MAX_SAMPLING_INTERVAL, extreme_nox).unwrap();
+    assert_eq!(nox_1h.process(16_000), None);
+    for &sraw in &[42_767u16, 10_001, 42_767, 10_001, 16_000] {
+        let idx = nox_1h.process(sraw).unwrap();
+        assert!((1..=500).contains(&idx));
+    }
+}
+
+#[cfg(any(feature = "std", feature = "libm"))]
+#[test]
+fn float_and_fixed_agree_under_extreme_gain_and_large_intervals() {
+    let tuning = VocTuning {
+        index_offset: 100,
+        learning_time_offset_hours: 1,
+        learning_time_gain_hours: 1,
+        gating_max_duration_minutes: 180,
+        std_initial: 10,
+        gain_factor: 1000,
+    };
+
+    for interval in [
+        Duration::from_secs(1),
+        Duration::from_secs(10),
+        MAX_SAMPLING_INTERVAL,
+    ] {
+        let mut voc_f = FloatVocAlgorithm::try_with_config(interval, tuning).unwrap();
+        let mut voc_q = FixedVocAlgorithm::try_with_config(interval, tuning).unwrap();
+
+        let sequence = [30_000u16, 52_767, 20_001, 35_000, 24_000, 31_000];
+        for step in 0..120usize {
+            let sraw = sequence[step % sequence.len()];
+            let vf = voc_f.process(sraw);
+            let vq = voc_q.process(sraw);
+            assert_eq!(vf.is_some(), vq.is_some());
+            if let (Some(a), Some(b)) = (vf, vq) {
+                assert!(
+                    a.abs_diff(b) <= 5,
+                    "interval={interval:?} step={step} sraw={sraw}: float={a}, fix16={b}"
+                );
+            }
+        }
+    }
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn serde_traits_implemented() {
