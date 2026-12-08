@@ -1,5 +1,5 @@
 //! Pure Rust `no_std` / `no_alloc` implementation of Sensirion's VOC and NOx
-//! Gas Index Algorithm (v3.2.0) for SGP40 and SGP41 sensors.
+//! Gas Index Algorithm (v3.2.2) for SGP40 and SGP41 sensors.
 //!
 //! # Numeric Backends
 //!

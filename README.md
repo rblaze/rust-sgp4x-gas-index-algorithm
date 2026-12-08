@@ -1,7 +1,7 @@
 # sgp4x-gas-index-algorithm
 
 Pure Rust `no_std` / `no_alloc` implementation of Sensirion's VOC and NOx Gas
-Index Algorithm (v3.2.0) for SGP40 and SGP41 metal-oxide gas sensors.
+Index Algorithm (v3.2.2) for SGP40 and SGP41 metal-oxide gas sensors.
 
 ## Features
 
@@ -52,5 +52,9 @@ assert!((1..=500).contains(&index));
 ```
 
 ## License
+
+This crate is an independent Rust port derived from Sensirion's upstream
+[`gas-index-algorithm`](https://github.com/Sensirion/gas-index-algorithm) C
+reference implementation and is not affiliated with or endorsed by Sensirion AG.
 
 Licensed under the BSD-3-Clause License. See [LICENSE](LICENSE) for details.

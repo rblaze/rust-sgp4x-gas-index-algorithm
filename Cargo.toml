@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/rblaze/rust-sgp4x-gas-index-algorithm"
 keywords = ["sensirion", "sgp40", "sgp41", "voc", "nox"]
 categories = ["embedded", "no-std", "no-std::no-alloc", "algorithms"]
-exclude = ["tests/c_reference.rs", "Cargo.lock"]
+exclude = ["tests/c_reference.rs"]
 
 [package.metadata.docs.rs]
 all-features = true
